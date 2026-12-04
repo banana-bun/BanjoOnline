@@ -111,9 +111,10 @@ typedef struct {
     u32 active;
     u32 player_id;
     u32 map_id;
-    /* Which form this puppet was spawned as. A puppet's model is fixed by the ActorInfo it came
-     * from, so changing form means respawning — there is no way to swap a model in place. */
+    /* Which form / model this puppet was spawned as. */
     u32 form;
+    u32 model_id;
+    void *custom_bin;
 } Puppet;
 
 static Puppet s_puppets[BCNET_MAX_PLAYERS];
@@ -126,6 +127,33 @@ static u32 s_registered = 0;
  * pointer NULL, which the engine would have to be trusted to check. */
 static void puppet_update_noop(Actor *this) {
     (void)this;
+}
+
+extern Actor *marker_getActorAndRotation(ActorMarker *marker, f32 rot[3]);
+extern void actor_postdrawMethod(s32 arg0);
+extern f32 D_8036E580[3];
+
+static Actor *puppet_draw_custom(ActorMarker *marker, Gfx **gfx, Mtx **mtx, Vtx **vtx) {
+    (void)vtx;
+    f32 rot[3];
+    Actor *this = marker_getActorAndRotation(marker, rot);
+    void *model_bin = NULL;
+
+    for (u32 i = 0; i < BCNET_MAX_PLAYERS; i++) {
+        if (s_puppets[i].active && s_puppets[i].marker == marker) {
+            model_bin = s_puppets[i].custom_bin;
+            break;
+        }
+    }
+    if (model_bin == NULL) {
+        return actor_draw(marker, gfx, mtx, vtx);
+    }
+
+    modelRender_preDraw((GenFunction_1)actor_predrawMethod, (s32)this);
+    modelRender_postDraw((GenFunction_1)actor_postdrawMethod, (s32)marker);
+    modelRender_draw(gfx, mtx, this->position, rot, this->scale,
+                     (this->unk104 != NULL) ? D_8036E580 : NULL, model_bin);
+    return this;
 }
 
 /* Animation table. `startAnimation` in ActorInfo is an INDEX INTO THIS ARRAY, not an asset id —
@@ -178,6 +206,9 @@ RECOMP_HOOK_RETURN("spawnableActorList_new") void banjocoop_register_puppet_acto
         s_puppet_info[form] = s_puppet_template;
         s_puppet_info[form].actorId = PUPPET_ACTOR_ID_BASE + form;
         s_puppet_info[form].modelId = k_form_models[form];
+        if (form == 0) {
+            s_puppet_info[form].draw_func = puppet_draw_custom;
+        }
         spawnableActorList_add(&s_puppet_info[form], actor_new, 0);
     }
     s_registered = 1;
@@ -185,17 +216,27 @@ RECOMP_HOOK_RETURN("spawnableActorList_new") void banjocoop_register_puppet_acto
     /* The old actors died with the previous map; drop our stale pointers so we do not write
      * through them. */
     for (u32 i = 0; i < BCNET_MAX_PLAYERS; i++) {
+        if (s_puppets[i].custom_bin != NULL) {
+            assetcache_release(s_puppets[i].custom_bin);
+            s_puppets[i].custom_bin = NULL;
+        }
         s_puppets[i].marker = NULL;
         s_puppets[i].active = 0;
+        s_puppets[i].model_id = 0;
     }
 }
 
 static void puppet_despawn(Puppet *p) {
+    if (p->custom_bin != NULL) {
+        assetcache_release(p->custom_bin);
+        p->custom_bin = NULL;
+    }
     if (p->marker != NULL) {
         marker_despawn(p->marker);
     }
     p->marker = NULL;
     p->active = 0;
+    p->model_id = 0;
 }
 
 /* 0 = unchecked, 1 = model is retrievable, 2 = model is NOT retrievable (do not spawn). */
@@ -242,28 +283,61 @@ static u32 puppet_form_for(bc_remote_player *remote) {
     return form;
 }
 
+static u32 puppet_model_for(bc_remote_player *remote, u32 *out_form) {
+    u32 form = puppet_form_for(remote);
+    *out_form = form;
+
+    if (remote->state.model_id != 0) {
+        void *model = assetcache_get((enum asset_e)remote->state.model_id);
+        if (model != NULL) {
+            assetcache_release(model);
+            return remote->state.model_id;
+        }
+    }
+    return k_form_models[form];
+}
+
 static void puppet_spawn(Puppet *p, bc_remote_player *remote) {
     f32 pos[3];
 
     if (!puppet_model_ok()) {
         return;
     }
-    u32 form = puppet_form_for(remote);
+    u32 form = TRANSFORM_1_BANJO;
+    u32 model_id = puppet_model_for(remote, &form);
+    u32 use_custom = (remote->state.model_id != 0 && model_id == remote->state.model_id);
+
     pos[0] = remote->state.pos[0];
     pos[1] = remote->state.pos[1];
     pos[2] = remote->state.pos[2];
 
+    if (use_custom) {
+        p->custom_bin = assetcache_get((enum asset_e)model_id);
+        if (p->custom_bin == NULL) {
+            use_custom = 0;
+            model_id = k_form_models[form];
+        }
+    }
+
     {
+        s32 actor_id = use_custom ? (s32)PUPPET_ACTOR_ID_BASE : (s32)(PUPPET_ACTOR_ID_BASE + form);
         /* Take the marker immediately and discard the Actor* — it is only valid until the next
          * actor spawn reallocs the array. */
-        Actor *spawned = actor_spawnWithYaw_f32((s32)(PUPPET_ACTOR_ID_BASE + form), pos,
-                                                (s32)remote->state.yaw);
+        Actor *spawned = actor_spawnWithYaw_f32(actor_id, pos, (s32)remote->state.yaw);
         if (spawned == NULL) {
+            if (p->custom_bin != NULL) {
+                assetcache_release(p->custom_bin);
+                p->custom_bin = NULL;
+            }
             recomp_printf("[banjocoop] failed to spawn puppet for p%u\n", remote->player_id);
             return;
         }
         p->marker = spawned->marker;
         if (p->marker == NULL) {
+            if (p->custom_bin != NULL) {
+                assetcache_release(p->custom_bin);
+                p->custom_bin = NULL;
+            }
             recomp_printf("[banjocoop] puppet for p%u spawned with no marker\n", remote->player_id);
             return;
         }
@@ -273,6 +347,7 @@ static void puppet_spawn(Puppet *p, bc_remote_player *remote) {
     p->player_id = remote->player_id;
     p->map_id = remote->state.map_id;
     p->form = form;
+    p->model_id = model_id;
 #if PUPPET_VERBOSE
     recomp_printf("[banjocoop] spawned puppet p%u marker=%p pos=(%.0f,%.0f,%.0f)\n",
                   remote->player_id, p->marker,
@@ -385,10 +460,11 @@ void puppet_sync(bc_incoming *inc, u32 local_map_id) {
 
         seen[remote->player_id] = 1;
 
-        /* A player who has transformed needs a different model, and a model cannot be swapped in
-         * place — so the puppet is replaced. Only on an actual change, or a transformed player
-         * would be respawned every frame. */
-        if (p->active && p->form != puppet_form_for(remote)) {
+        /* A player who has transformed or swapped character needs a different model, so replace the
+         * puppet only when the resolved model actually changes. */
+        u32 desired_form = TRANSFORM_1_BANJO;
+        u32 desired_model = puppet_model_for(remote, &desired_form);
+        if (p->active && p->model_id != desired_model) {
             puppet_despawn(p);
         }
         if (!p->active) {

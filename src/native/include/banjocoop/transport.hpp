@@ -83,6 +83,9 @@ public:
      * Everything above the byte transport is identical to the ENet paths. */
     bool host_ws(uint16_t port, const Identity& id, std::string& error);
     bool join_ws(const std::string& url, const Identity& id, std::string& error);
+    bool host_steam(const Identity& id, std::string& error);
+    bool join_steam(const std::string& target, const Identity& id, std::string& error);
+    std::string steam_lobby_id() const;
     void shutdown();
 
     /* Called from the game thread once per frame. `state` is raw big-endian bytes from rdram. */

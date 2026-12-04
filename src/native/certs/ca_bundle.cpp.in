@@ -5,7 +5,10 @@
 namespace bcnet {
 
 const char* ca_bundle_pem() {
-    return R"BCNET_CA_PEM(@BCNET_CA_BUNDLE@)BCNET_CA_PEM";
+    static const unsigned char k_ca_bundle[] = {
+        @BCNET_CA_BYTES@ 0x00
+    };
+    return reinterpret_cast<const char*>(k_ca_bundle);
 }
 
 } // namespace bcnet

@@ -15,6 +15,7 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -133,7 +134,13 @@ BCNET_ABI void bcnet_init(uint8_t* rdram, recomp_context* ctx) {
     static bool buffering_fixed = false;
     if (!buffering_fixed) {
         buffering_fixed = true;
+#if defined(_WIN32)
+        /* Windows UCRT rejects size == 0 for _IOLBF with an invalid-parameter abort (0xc0000409)
+         * and treats _IOLBF identically to _IOFBF; use _IONBF so logs flush immediately. */
+        setvbuf(stdout, nullptr, _IONBF, 0);
+#else
         setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     }
 
     Identity id;
@@ -214,6 +221,51 @@ BCNET_ABI void bcnet_host_tunnel(uint8_t* rdram, recomp_context* ctx) {
     std::printf("[banjocoop] hosting over tunnel; waiting for cloudflared to report the join code\n");
     std::fflush(stdout);
     _return<uint32_t>(ctx, 1);
+}
+
+/* bcnet_host_steam() -> u32 ok */
+BCNET_ABI void bcnet_host_steam(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    std::string err;
+    bool ok = transport().host_steam(g_identity, err);
+    if (!ok) {
+        std::printf("[banjocoop] steam host failed: %s\n", err.c_str());
+    }
+    std::fflush(stdout);
+    _return<uint32_t>(ctx, ok ? 1u : 0u);
+}
+
+/* bcnet_join_steam(PTR(char) target) -> u32 ok */
+BCNET_ABI void bcnet_join_steam(uint8_t* rdram, recomp_context* ctx) {
+    PTR(char) target_ptr = _arg<0, PTR(char)>(rdram, ctx);
+    std::string target = target_ptr ? read_mips_string(rdram, target_ptr) : std::string{};
+    std::string err;
+    bool ok = transport().join_steam(target, g_identity, err);
+    if (!ok) {
+        std::printf("[banjocoop] steam join failed: %s\n", err.c_str());
+    }
+    std::fflush(stdout);
+    _return<uint32_t>(ctx, ok ? 1u : 0u);
+}
+
+/* bcnet_get_steam_lobby(PTR(char) out, u32 max) -> u32 length */
+BCNET_ABI void bcnet_get_steam_lobby(uint8_t* rdram, recomp_context* ctx) {
+    PTR(char) out_ptr = _arg<0, PTR(char)>(rdram, ctx);
+    uint32_t max = _arg<1, uint32_t>(rdram, ctx);
+    std::string code = transport().steam_lobby_id();
+    if (code.empty() || out_ptr == 0 || max == 0) {
+        _return<uint32_t>(ctx, 0);
+        return;
+    }
+    uint32_t n = static_cast<uint32_t>(code.size());
+    if (n >= max) {
+        n = max - 1;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        MEM_B(i, static_cast<gpr>(out_ptr)) = code[i];
+    }
+    MEM_B(n, static_cast<gpr>(out_ptr)) = '\0';
+    _return<uint32_t>(ctx, n);
 }
 
 /* bcnet_get_join_code(PTR(char) out, u32 max) -> u32 length
@@ -394,6 +446,41 @@ BCNET_ABI void bcnet_status(uint8_t* rdram, recomp_context* ctx) {
 BCNET_ABI void bcnet_reject_reason(uint8_t* rdram, recomp_context* ctx) {
     (void)rdram;
     _return<uint32_t>(ctx, g_transport ? g_transport->reject_reason() : 0u);
+}
+
+/* bcnet_get_auto_mode() -> u32 (0 = none, 1 = auto-host steam, 2 = auto-join steam) */
+BCNET_ABI void bcnet_get_auto_mode(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const char* mode = std::getenv("BANJO_ONLINE_MODE");
+    uint32_t res = 0;
+    if (mode) {
+        if (std::strcmp(mode, "host") == 0) {
+            res = 1;
+        } else if (std::strcmp(mode, "join") == 0) {
+            res = 2;
+        }
+    }
+    _return<uint32_t>(ctx, res);
+}
+
+/* bcnet_get_auto_target(PTR(char) out, u32 max) -> u32 length */
+BCNET_ABI void bcnet_get_auto_target(uint8_t* rdram, recomp_context* ctx) {
+    PTR(char) out_ptr = _arg<0, PTR(char)>(rdram, ctx);
+    uint32_t max = _arg<1, uint32_t>(rdram, ctx);
+    const char* target = std::getenv("BANJO_ONLINE_TARGET");
+    if (!target || out_ptr == 0 || max == 0) {
+        _return<uint32_t>(ctx, 0);
+        return;
+    }
+    uint32_t n = static_cast<uint32_t>(std::strlen(target));
+    if (n >= max) {
+        n = max - 1;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        MEM_B(i, static_cast<gpr>(out_ptr)) = target[i];
+    }
+    MEM_B(n, static_cast<gpr>(out_ptr)) = '\0';
+    _return<uint32_t>(ctx, n);
 }
 
 /* bcnet_set_sim(u32 latency_ms, u32 jitter_ms, u32 loss_permille)

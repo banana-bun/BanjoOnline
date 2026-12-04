@@ -50,9 +50,10 @@ target_compile_definitions(ixwebsocket PRIVATE IXWEBSOCKET_USE_MBED_TLS_MIN_VERS
 
 # Transport core, deliberately free of any game or recomp dependency so it can be unit tested
 # headless with no ROM and no running game.
-# Embed the CA bundle: read the .pem and bake it into a generated source as an in-memory PEM
-# string. Regenerated whenever the .pem changes (its content drives the configure_file output).
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/certs/cacert.pem" BCNET_CA_BUNDLE)
+# Embed the CA bundle as a byte array rather than a single string literal (MSVC caps string
+# literals at 65 KB, which cacert.pem exceeds).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/certs/cacert.pem" BCNET_CA_HEX HEX)
+string(REGEX REPLACE "(..)" "0x\\1," BCNET_CA_BYTES "${BCNET_CA_HEX}")
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/certs/ca_bundle.cpp.in"
     "${CMAKE_CURRENT_BINARY_DIR}/ca_bundle.cpp"
@@ -64,6 +65,7 @@ add_library(bcnet_core STATIC
     src/transport_session.cpp
     src/enet_link.cpp
     src/ws_link.cpp
+    src/steam_link.cpp
     src/tunnel.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/ca_bundle.cpp"
 )

@@ -4,11 +4,11 @@
 
 namespace bcnet {
 
-/* bc_player_state is 13 four-byte fields: map_id, level_id, flags, pos[3], vel[3], yaw,
- * transform, anim_id, anim_frame. Serialised explicitly so the wire stays big-endian
+/* bc_player_state is 14 four-byte fields: map_id, level_id, flags, pos[3], vel[3], yaw,
+ * transform, anim_id, anim_frame, model_id. Serialised explicitly so the wire stays big-endian
  * regardless of host endianness, and so adding a field without bumping BCNET_PROTOCOL_VERSION
  * shows up as a size mismatch here rather than as garbled positions in-game. */
-constexpr size_t kStateWireSize = 13 * 4;
+constexpr size_t kStateWireSize = 14 * 4;
 
 static_assert(sizeof(bc_player_state) == kStateWireSize,
               "bc_player_state gained a field or padding; update the wire format and bump "
@@ -28,6 +28,7 @@ void write_state(Writer& w, const bc_player_state& s) {
     w.u32(s.transform);
     w.u32(s.anim_id);
     w.u32(float_bits(s.anim_frame));
+    w.u32(s.model_id);
 }
 
 bool read_state(Reader& r, bc_player_state& s) {
@@ -44,6 +45,7 @@ bool read_state(Reader& r, bc_player_state& s) {
     s.transform = r.u32();
     s.anim_id = r.u32();
     s.anim_frame = bits_float(r.u32());
+    s.model_id = r.u32();
     return r.ok;
 }
 

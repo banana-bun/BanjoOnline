@@ -5,7 +5,7 @@
 [manifest]
 id = "banjocoop"
 version = "0.2.0"
-display_name = "BanjoCoop"
+display_name = "Banjo Online"
 description = """
 Online multiplayer for Banjo-Kazooie.
 
@@ -31,6 +31,11 @@ native_libraries = [
         "bcnet_host_tunnel",
         "bcnet_get_join_code",
         "bcnet_join_tunnel",
+        "bcnet_host_steam",
+        "bcnet_join_steam",
+        "bcnet_get_steam_lobby",
+        "bcnet_get_auto_mode",
+        "bcnet_get_auto_target",
         "bcnet_shutdown",
         "bcnet_pump",
         "bcnet_status",
@@ -53,10 +58,10 @@ default = "Offline"
 [[manifest.config_options]]
 id = "connection"
 name = "Connection"
-description = "Direct needs the host to forward a UDP port (or both use a VPN). Cloudflare Tunnel needs neither: the host gets a join code to share, and joiners paste it into Host Address. Best latency is Direct; Cloudflare trades some for reaching hosts behind any router."
+description = "Steam (Friends) uses Valve's relay with zero port forwarding and lets friends join from your Steam Friends list. Direct needs a forwarded UDP port. Cloudflare Tunnel uses a join code."
 type = "Enum"
-options = [ "Direct (UDP)", "Cloudflare Tunnel" ]
-default = "Direct (UDP)"
+options = [ "Direct (UDP)", "Cloudflare Tunnel", "Steam (Friends)" ]
+default = "Steam (Friends)"
 
 [[manifest.config_options]]
 id = "address"
@@ -173,6 +178,14 @@ description = "Share enemies between players, so you can gang up on the same ene
 type = "Enum"
 options = [ "Off", "On" ]
 default = "On"
+
+[[manifest.config_options]]
+id = "character"
+name = "Character"
+description = "Choose your player model (also swappable live in-game with D-pad Left)."
+type = "Enum"
+options = [ "Default (Banjo)", "Banjo & Kazooie", "Termite", "Pumpkin", "Walrus", "Crocodile", "Bee", "Mumbo Jumbo", "Bottles", "Boggy", "Conga", "Chimpy", "Blubber", "Yellow Jinjo", "Orange Jinjo", "Blue Jinjo", "Pink Jinjo", "Green Jinjo" ]
+default = "Default (Banjo)"
 
 [inputs]
 elf_path = "../build/mod.elf"

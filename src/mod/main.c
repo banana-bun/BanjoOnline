@@ -15,6 +15,7 @@
 #include "api.h"
 #include "carry.h"
 #include "modes.h"
+#include "character.h"
 
 #include "banjocoop/protocol.h"
 
@@ -42,6 +43,11 @@ RECOMP_IMPORT(".", u32 bcnet_join(const char *address, u32 port));
 RECOMP_IMPORT(".", u32 bcnet_host_tunnel(u32 port));
 RECOMP_IMPORT(".", u32 bcnet_get_join_code(char *out, u32 max));
 RECOMP_IMPORT(".", u32 bcnet_join_tunnel(const char *code));
+RECOMP_IMPORT(".", u32 bcnet_host_steam(void));
+RECOMP_IMPORT(".", u32 bcnet_join_steam(const char *target));
+RECOMP_IMPORT(".", u32 bcnet_get_steam_lobby(char *out, u32 max));
+RECOMP_IMPORT(".", u32 bcnet_get_auto_mode(void));
+RECOMP_IMPORT(".", u32 bcnet_get_auto_target(char *out, u32 max));
 RECOMP_IMPORT(".", void bcnet_shutdown(void));
 RECOMP_IMPORT(".", void bcnet_pump(bc_player_state *local, bc_outgoing *outgoing, bc_incoming *incoming));
 RECOMP_IMPORT(".", u32 bcnet_status(void));
@@ -65,6 +71,7 @@ RECOMP_IMPORT(".", u32 bcnet_take_host_save(char *out, u32 max));
 /* Mirrors the "connection" config enum. */
 #define CONNECTION_DIRECT 0
 #define CONNECTION_TUNNEL 1
+#define CONNECTION_STEAM 2
 
 /* Longest join code we will read back from the tunnel (a trycloudflare hostname is well under
  * this; a named-tunnel host has room too). */
@@ -166,8 +173,26 @@ static void banjocoop_start(void) {
 
     g_join_code_logged = 0;
 
+    u32 auto_mode = bcnet_get_auto_mode();
+    if (auto_mode == 1u) {
+        recomp_printf("[banjocoop] auto-hosting over Steam (Friends-only lobby)\n");
+        bcnet_host_steam();
+        return;
+    }
+    if (auto_mode == 2u) {
+        char target[JOIN_CODE_MAX];
+        u32 tlen = bcnet_get_auto_target(target, sizeof(target));
+        target[tlen < sizeof(target) ? tlen : (sizeof(target) - 1)] = '\0';
+        recomp_printf("[banjocoop] auto-joining over Steam ('%s')\n", tlen ? target : "auto");
+        bcnet_join_steam(tlen ? target : "");
+        return;
+    }
+
     if (mode == NETMODE_HOST) {
-        if (connection == CONNECTION_TUNNEL) {
+        if (connection == CONNECTION_STEAM) {
+            recomp_printf("[banjocoop] hosting over Steam (Friends-only lobby)\n");
+            bcnet_host_steam();
+        } else if (connection == CONNECTION_TUNNEL) {
             recomp_printf("[banjocoop] hosting over Cloudflare tunnel (local port %u)\n", port);
             bcnet_host_tunnel(port);
         } else {
@@ -176,7 +201,11 @@ static void banjocoop_start(void) {
         }
     } else if (mode == NETMODE_JOIN) {
         char *address = recomp_get_config_string("address");
-        if (address != NULL) {
+        if (connection == CONNECTION_STEAM) {
+            recomp_printf("[banjocoop] joining over Steam ('%s')\n",
+                          address != NULL ? address : "auto");
+            bcnet_join_steam(address != NULL ? address : "");
+        } else if (address != NULL) {
             if (connection == CONNECTION_TUNNEL) {
                 recomp_printf("[banjocoop] joining tunnel '%s'\n", address);
                 bcnet_join_tunnel(address);
@@ -184,6 +213,8 @@ static void banjocoop_start(void) {
                 recomp_printf("[banjocoop] joining %s:%u\n", address, port);
                 bcnet_join(address, port);
             }
+        }
+        if (address != NULL) {
             recomp_free_config_string(address);
         }
     }
@@ -244,6 +275,21 @@ static void report_status_change(void) {
     }
 }
 
+/* Allow skipping the 5-minute New Game intro cutscene anytime by pressing Start. */
+extern void transitionToMap(enum map_e map, s32 exit, s32 transition);
+extern int bakey_pressed(s32 button);
+
+RECOMP_HOOK("cutscenetrigger_update") void banjocoop_skip_intro_hook(void) {
+    enum map_e m = map_get();
+    if ((m == MAP_7B_CS_INTRO_GL_DINGPOT_1 || m == MAP_7C_CS_INTRO_BANJOS_HOUSE_1 ||
+         m == MAP_7D_CS_SPIRAL_MOUNTAIN_1 || m == MAP_81_CS_INTRO_GL_DINGPOT_2 ||
+         m == MAP_85_CS_SPIRAL_MOUNTAIN_3 || m == MAP_86_CS_SPIRAL_MOUNTAIN_4 ||
+         m == MAP_89_CS_INTRO_BANJOS_HOUSE_2) &&
+        bakey_pressed(BUTTON_START)) {
+        transitionToMap(MAP_1_SM_SPIRAL_MOUNTAIN, 0x12, 1);
+    }
+}
+
 /* baphysics_update runs once per frame during gameplay. Entry hook rather than a patch: hooks
  * stack across mods, and the base recomp already patches 146 functions. */
 RECOMP_HOOK("baphysics_update") void banjocoop_frame(void) {
@@ -277,6 +323,7 @@ RECOMP_HOOK("baphysics_update") void banjocoop_frame(void) {
     g_local.vel[2] = vel[2];
     g_local.yaw = player_getYaw();
     g_local.transform = (bc_u32)player_getTransformation();
+    g_local.model_id = character_get_model_id();
 
     /* Animation asset index + playback timer, so puppets reproduce the sender's exact pose
      * rather than inferring an animation from velocity. */
@@ -343,6 +390,7 @@ RECOMP_HOOK("baphysics_update") void banjocoop_frame(void) {
     revive_update(&g_incoming, g_local.map_id);
 
     ui_update(&g_incoming, world_outgoing(), g_local.map_id, g_frame);
+    character_update();
 
     /* Heartbeat, always — including when nothing is connected.
      *

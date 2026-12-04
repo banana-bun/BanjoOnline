@@ -1,0 +1,111 @@
+﻿diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f868b10..ae5cdc6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -118,7 +118,7 @@ if(NOT DEFINED PATCHES_LD)
+ endif()
+ 
+ add_custom_target(PatchesBin
+-    COMMAND ${CMAKE_COMMAND} -E env CC=${PATCHES_C_COMPILER} LD=${PATCHES_LD} make
++    COMMAND powershell -ExecutionPolicy Bypass -File "${CMAKE_SOURCE_DIR}/../../scripts/build_banjorecomp_patches.ps1"
+     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/patches
+     BYPRODUCTS ${CMAKE_SOURCE_DIR}/patches/patches.elf
+ )
+@@ -244,6 +244,7 @@ if (WIN32)
+     set_target_properties(
+         BanjoRecompiled
+         PROPERTIES
++            OUTPUT_NAME "BanjoOnline"
+             LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE"
+             LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
+             LINK_FLAGS_RELWITHDEBINFO  "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
+diff --git a/src/main/main.cpp b/src/main/main.cpp
+index e25d9d5..6a2e088 100644
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -63,8 +63,11 @@
+ #endif
+ 
+ #include "../../lib/rt64/src/contrib/stb/stb_image.h"
++#include "mods/banjocoop.h"
+ 
+ const std::string version_string = "1.0.1";
++static bool g_show_launcher = false;
++static bool g_auto_started = false;
+ 
+ template<typename... Ts>
+ void exit_error(const char* str, Ts ...args) {
+@@ -652,11 +655,28 @@ int main(int argc, char** argv) {
+                 freopen("CONOUT$", "w", stderr);
+                 freopen("CONOUT$", "w", stdout);
+             }
+-
+-            break;
++        }
++        else if (strcmp(argv[i], "--launcher") == 0)
++        {
++            g_show_launcher = true;
++        }
++        else if (strcmp(argv[i], "--host-steam") == 0)
++        {
++            _putenv_s("BANJO_ONLINE_MODE", "host");
++        }
++        else if (strcmp(argv[i], "--join-steam") == 0)
++        {
++            _putenv_s("BANJO_ONLINE_MODE", "join");
++            if (i + 1 < argc && argv[i + 1][0] != '-') {
++                _putenv_s("BANJO_ONLINE_TARGET", argv[++i]);
++            }
+         }
+     }
+ 
++    // Ensure CWD is the executable folder so embedded mods resolve adjacent native DLLs
++    // (banjocoop_net.dll, steam_api64.dll) and steam_appid.txt cleanly.
++    SetCurrentDirectoryW(recompui::file::get_program_path().c_str());
++
+     // Set up console output to accept UTF-8 on windows
+     SetConsoleOutputCP(CP_UTF8);
+ 
+@@ -718,6 +738,9 @@ int main(int argc, char** argv) {
+     }
+ 
+     recomp::mods::register_deprecated_mod("bk_recomp_mod_fov_slider", recomp::mods::DeprecationStatus::BrokenVersion, recomp::Version(1, 1, 0));
++    recomp::mods::register_embedded_mod(
++        "banjocoop",
++        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(banjocoop), banjocoop_size));
+ 
+     REGISTER_FUNC(recomp_get_window_resolution);
+     REGISTER_FUNC(recomp_get_target_aspect_ratio);
+@@ -745,7 +768,31 @@ int main(int argc, char** argv) {
+     banjo::init_config();
+ 
+     recompui::register_launcher_init_callback(on_launcher_init);
+-    recompui::register_launcher_update_callback(banjo::launcher_animation_update);
++    recompui::register_launcher_update_callback([](recompui::LauncherMenu *menu) {
++        if (!g_show_launcher && !g_auto_started) {
++            g_auto_started = true;
++            std::u8string game_id = supported_games[0].game_id;
++            if (!recomp::is_rom_valid(game_id)) {
++                std::error_code ec;
++                for (const auto& entry : std::filesystem::directory_iterator(recompui::file::get_program_path(), ec)) {
++                    if (entry.is_regular_file() && entry.path().extension() == ".z64") {
++                        std::u8string candidate_id = game_id;
++                        if (recomp::select_rom(entry.path(), candidate_id) == recomp::RomValidationError::Good) {
++                            break;
++                        }
++                    }
++                }
++            }
++            if (recomp::is_rom_valid(game_id)) {
++                recompui::update_game_mod_id(supported_games[0].mod_game_id);
++                recomp::mods::enable_mod("banjocoop", true);
++                recomp::start_game(game_id, {});
++                recompui::hide_all_contexts();
++                return;
++            }
++        }
++        banjo::launcher_animation_update(menu);
++    });
+ 
+     recomp::rsp::callbacks_t rsp_callbacks{
+         .get_rsp_microcode = get_rsp_microcode,

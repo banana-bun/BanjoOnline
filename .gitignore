@@ -19,7 +19,9 @@
 # --- build output ----------------------------------------------------------------------------
 build/
 build-native/
+build-tools/
 dist/
+vendor/steamworks/
 
 # --- fetched or built by scripts/bootstrap.sh --------------------------------------------------
 #

@@ -1,4 +1,18 @@
-# BanjoCoop
+# BanjoOnline (fork of BanjoCoop)
+
+Standalone online co-op for **Banjo-Kazooie** on PC with **Steam Friends (`SteamLink`)**, **live character skin swapping**, **intro skip**, and one-click **`Host over Steam.bat` / `Join over Steam.bat`** launchers (skipping the launcher menu straight into gameplay).
+
+> Built on [Lebbitheplow/BanjoCoop](https://github.com/Lebbitheplow/BanjoCoop) and [BanjoRecomp](https://github.com/BanjoRecomp/BanjoRecomp), inspired by [cranebeaker/ocarina-coop](https://github.com/cranebeaker/ocarina-coop).
+
+### What's added in this fork
+* **Steamworks (`SteamLink`) transport (`src/native/src/steam_link.cpp`):** Dynamic flat-C-API `steam_api64.dll` backend (`AppID 480`) with Friends-only Steam lobbies, Rich Presence, and `ISteamNetworkingMessages` SDR relay (zero port forwarding / no IP sharing).
+* **Standalone `BanjoOnline.exe` (`patches/banjorecomp-standalone.patch`):** Embeds `banjocoop.nrm`, auto-enables co-op, auto-imports a `.z64` ROM in the folder, skips the BanjoRecompiled launcher, and adds `--host-steam` / `--join-steam` / `--launcher` flags.
+* **Live Character-Swap Menu (`src/mod/character.c`):** Press **D-Pad Left** anytime to swap character skins (preserving Banjo's moveset/attacks, with eye-texture fix and real-time `model_id` network sync).
+* **Quick Controls:** **D-Pad Right** minimizes/hides the HUD card, **D-Pad Down** opens the Party menu, **D-Pad Up** opens Chat, **Start** skips the New Game intro, and **Esc** opens Graphics/FPS/Controls settings.
+
+---
+
+# BanjoCoop (upstream README)
 
 Online multiplayer for **Banjo-Kazooie**, built as a mod for
 [BanjoRecompiled](https://github.com/BanjoRecomp/BanjoRecomp).

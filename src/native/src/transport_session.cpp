@@ -10,6 +10,7 @@
 
 #include "banjocoop/enet_link.hpp"
 #include "banjocoop/ws_link.hpp"
+#include "banjocoop/steam_link.hpp"
 
 namespace bcnet {
 
@@ -100,6 +101,29 @@ bool Transport::join_ws(const std::string& url, const Identity& id, std::string&
         return false;
     }
     return start_join(std::move(link), id);
+}
+
+bool Transport::host_steam(const Identity& id, std::string& error) {
+    shutdown();
+    auto link = std::make_unique<SteamLink>();
+    if (!link->listen(0, BCNET_MAX_PLAYERS, error)) {
+        return false;
+    }
+    return start_host(std::move(link), id);
+}
+
+bool Transport::join_steam(const std::string& target, const Identity& id, std::string& error) {
+    shutdown();
+    auto link = std::make_unique<SteamLink>();
+    if (!link->connect(target, error)) {
+        return false;
+    }
+    return start_join(std::move(link), id);
+}
+
+std::string Transport::steam_lobby_id() const {
+    auto* steam = dynamic_cast<SteamLink*>(impl_->link.get());
+    return steam ? steam->lobby_id() : std::string{};
 }
 
 void Transport::stop_thread() {

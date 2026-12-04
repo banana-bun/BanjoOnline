@@ -25,6 +25,7 @@
 #include "ui_internal.h"
 
 RECOMP_IMPORT(".", u32 bcnet_player_name(u32 player_id, char *out, u32 max));
+RECOMP_IMPORT(".", u32 bcnet_get_steam_lobby(char *out, u32 max));
 
 /* Map name lookup, so the list can say "Mumbo's Mountain" rather than a number.
  * Mirrors MapInfo in patches/note_saving.c. -> func_8030AD00 */
@@ -48,10 +49,12 @@ extern UiMapInfo *func_8030AD00(enum map_e map_id);
 #define UI_CHAT_ROWS BCNET_CHAT_HISTORY
 
 static RecompuiContext s_context = 0;
+static RecompuiResource s_card = 0;
 static RecompuiResource s_rows[BCNET_MAX_PLAYERS];
 static RecompuiResource s_status_row = 0;
 static u32 s_built = 0;
 static u32 s_visible = 0;
+static u32 s_hud_mode = 0; /* 0 = full card, 1 = minimized badge, 2 = hidden */
 
 static RecompuiResource s_toasts[UI_TOAST_SLOTS];
 static u32 s_toast_expiry[UI_TOAST_SLOTS];
@@ -105,24 +108,28 @@ static void build(void) {
     recompui_open_context(s_context);
 
     RecompuiResource root = recompui_context_root(s_context);
-    /* Top-right, out of the way of the note and jiggy counters in the other corners. */
-    recompui_set_position(root, POSITION_ABSOLUTE);
-    recompui_set_top(root, 16.0f, UNIT_DP);
-    recompui_set_right(root, 16.0f, UNIT_DP);
-    recompui_set_display(root, DISPLAY_FLEX);
-    recompui_set_flex_direction(root, FLEX_DIRECTION_COLUMN);
-    recompui_set_align_items(root, ALIGN_ITEMS_FLEX_END);
-    recompui_set_row_gap(root, 2.0f, UNIT_DP);
+    /* Keep root transparent (it spans the viewport) and put the compact card inside it. */
+    s_card = recompui_create_element(s_context, root);
+    recompui_set_position(s_card, POSITION_ABSOLUTE);
+    recompui_set_top(s_card, 14.0f, UNIT_DP);
+    recompui_set_right(s_card, 14.0f, UNIT_DP);
+    recompui_set_padding(s_card, 8.0f, UNIT_DP);
+    recompui_set_display(s_card, DISPLAY_FLEX);
+    recompui_set_flex_direction(s_card, FLEX_DIRECTION_COLUMN);
+    recompui_set_align_items(s_card, ALIGN_ITEMS_FLEX_END);
+    recompui_set_row_gap(s_card, 2.0f, UNIT_DP);
+    RecompuiColor bg = { 16, 20, 28, 175 };
+    recompui_set_background_color(s_card, &bg);
 
-    s_status_row = recompui_create_label(s_context, root, "BanjoCoop", LABELSTYLE_SMALL);
+    s_status_row = recompui_create_label(s_context, s_card, "Banjo Online", LABELSTYLE_SMALL);
     for (u32 i = 0; i < BCNET_MAX_PLAYERS; i++) {
-        s_rows[i] = recompui_create_label(s_context, root, "", LABELSTYLE_SMALL);
+        s_rows[i] = recompui_create_label(s_context, s_card, "", LABELSTYLE_SMALL);
         recompui_set_visibility(s_rows[i], VISIBILITY_HIDDEN);
     }
 
     /* Toasts sit under the player list, in the same column. */
     for (u32 i = 0; i < UI_TOAST_SLOTS; i++) {
-        s_toasts[i] = recompui_create_label(s_context, root, "", LABELSTYLE_SMALL);
+        s_toasts[i] = recompui_create_label(s_context, s_card, "", LABELSTYLE_SMALL);
         recompui_set_visibility(s_toasts[i], VISIBILITY_HIDDEN);
         s_toast_expiry[i] = 0;
     }
@@ -240,10 +247,15 @@ static void write_row(RecompuiResource row, u32 player_id, u32 map_id, u32 ping_
 }
 
 void ui_update(bc_incoming *inc, bc_outgoing *out, u32 local_map, u32 frame) {
-    u32 want = recomp_get_config_u32("show_player_list") != 0;
+    if (bakey_pressed(BUTTON_D_RIGHT)) {
+        s_hud_mode = (s_hud_mode + 1u) % 3u;
+    }
+
+    u32 want = (recomp_get_config_u32("show_player_list") != 0) && (s_hud_mode != 2u);
 
     if (!s_built) {
         if (!want) {
+            ui_panels_update(inc, out);
             return; /* never asked for, never built */
         }
         build();
@@ -260,14 +272,14 @@ void ui_update(bc_incoming *inc, bc_outgoing *out, u32 local_map, u32 frame) {
     expire_toasts();
     ui_panels_update(inc, out);
 
-    if (!want || (frame % UI_REFRESH_FRAMES) != 0) {
+    if (!want || ((frame % UI_REFRESH_FRAMES) != 0 && !bakey_pressed(BUTTON_D_RIGHT))) {
         return;
     }
 
     recompui_open_context(s_context);
 
-    if (!inc->connected) {
-        recompui_set_text(s_status_row, "BanjoCoop - offline");
+    if (s_hud_mode == 1u) {
+        recompui_set_text(s_status_row, inc->connected ? "Banjo Online [+] (D-Right)" : "Banjo Online [+]");
         for (u32 i = 0; i < BCNET_MAX_PLAYERS; i++) {
             recompui_set_visibility(s_rows[i], VISIBILITY_HIDDEN);
         }
@@ -275,7 +287,22 @@ void ui_update(bc_incoming *inc, bc_outgoing *out, u32 local_map, u32 frame) {
         return;
     }
 
-    recompui_set_text(s_status_row, inc->is_host ? "BanjoCoop - hosting" : "BanjoCoop - connected");
+    if (!inc->connected) {
+        recompui_set_text(s_status_row, "Banjo Online | D-Down: Party  D-Left: Skins");
+        for (u32 i = 0; i < BCNET_MAX_PLAYERS; i++) {
+            recompui_set_visibility(s_rows[i], VISIBILITY_HIDDEN);
+        }
+        recompui_close_context(s_context);
+        return;
+    }
+
+    if (inc->is_host) {
+        char lobby[48];
+        u32 llen = bcnet_get_steam_lobby(lobby, sizeof(lobby));
+        recompui_set_text(s_status_row, llen != 0 ? "Banjo Online | Hosting (Steam)" : "Banjo Online | Hosting");
+    } else {
+        recompui_set_text(s_status_row, "Banjo Online | Connected");
+    }
 
     /* Ourselves first, then everyone else, so the list reads the same on every machine. */
     u32 row = 0;

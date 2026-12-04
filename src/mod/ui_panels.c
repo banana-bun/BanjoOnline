@@ -26,10 +26,14 @@ RECOMP_IMPORT(".", u32 bcnet_join(const char *address, u32 port));
 RECOMP_IMPORT(".", u32 bcnet_host_tunnel(u32 port));
 RECOMP_IMPORT(".", u32 bcnet_get_join_code(char *out, u32 max));
 RECOMP_IMPORT(".", u32 bcnet_join_tunnel(const char *code));
+RECOMP_IMPORT(".", u32 bcnet_host_steam(void));
+RECOMP_IMPORT(".", u32 bcnet_join_steam(const char *target));
+RECOMP_IMPORT(".", u32 bcnet_get_steam_lobby(char *out, u32 max));
 
 /* Mirrors the "connection" config enum. */
 #define CONNECTION_DIRECT 0
 #define CONNECTION_TUNNEL 1
+#define CONNECTION_STEAM 2
 #define JOIN_CODE_MAX 128u
 
 #define UI_CHAT_ROWS BCNET_CHAT_HISTORY
@@ -69,7 +73,6 @@ static void build_chat(void) {
     s_chat_input = recompui_create_textinput(s_chat_context, root);
 
     recompui_close_context(s_chat_context);
-    recompui_hide_context(s_chat_context);
     s_chat_built = 1;
 }
 
@@ -198,7 +201,28 @@ static u32 s_lobby_open = 0;
  * a host is the moment it hosts) to show the join code as soon as cloudflared reports it. */
 static u32 s_showing_code = 0;
 static u32 s_code_shown = 0;
+static s32 s_lobby_action = 0; /* 1 = host, 2 = join, 3 = close */
 
+static void on_lobby_host(RecompuiResource r, const RecompuiEventData *ev, void *ud) {
+    (void)r; (void)ud;
+    if (ev->type == UI_EVENT_CLICK) {
+        s_lobby_action = 1;
+    }
+}
+
+static void on_lobby_join(RecompuiResource r, const RecompuiEventData *ev, void *ud) {
+    (void)r; (void)ud;
+    if (ev->type == UI_EVENT_CLICK) {
+        s_lobby_action = 2;
+    }
+}
+
+static void on_lobby_close_btn(RecompuiResource r, const RecompuiEventData *ev, void *ud) {
+    (void)r; (void)ud;
+    if (ev->type == UI_EVENT_CLICK) {
+        s_lobby_action = 3;
+    }
+}
 
 static void build_lobby(void) {
     s_lobby_context = recompui_create_context();
@@ -208,20 +232,35 @@ static void build_lobby(void) {
     recompui_set_position(root, POSITION_ABSOLUTE);
     recompui_set_left(root, 50.0f, UNIT_PERCENT);
     recompui_set_top(root, 30.0f, UNIT_PERCENT);
+    recompui_set_padding(root, 16.0f, UNIT_DP);
     recompui_set_display(root, DISPLAY_FLEX);
     recompui_set_flex_direction(root, FLEX_DIRECTION_COLUMN);
     recompui_set_row_gap(root, 8.0f, UNIT_DP);
-    recompui_set_min_width(root, 420.0f, UNIT_DP);
+    recompui_set_min_width(root, 440.0f, UNIT_DP);
+
+    RecompuiColor bg = { 16, 20, 28, 225 };
+    recompui_set_background_color(root, &bg);
 
     recompui_create_label(s_lobby_context, root, "BanjoCoop", LABELSTYLE_LARGE);
     s_lobby_status = recompui_create_label(s_lobby_context, root,
-                                           "Start: host. Paste an address/code below, then B to join.",
+                                           "Host a session, or paste an address/lobby ID and Join.",
                                            LABELSTYLE_SMALL);
     s_lobby_address = recompui_create_textinput(s_lobby_context, root);
-    recompui_set_input_text(s_lobby_address, "127.0.0.1");
+    recompui_set_input_text(s_lobby_address, "");
+
+    RecompuiResource row = recompui_create_element(s_lobby_context, root);
+    recompui_set_display(row, DISPLAY_FLEX);
+    recompui_set_flex_direction(row, FLEX_DIRECTION_ROW);
+    recompui_set_column_gap(row, 8.0f, UNIT_DP);
+
+    RecompuiResource btn_host = recompui_create_button(s_lobby_context, row, "Host", BUTTONSTYLE_PRIMARY);
+    RecompuiResource btn_join = recompui_create_button(s_lobby_context, row, "Join", BUTTONSTYLE_SECONDARY);
+    RecompuiResource btn_close = recompui_create_button(s_lobby_context, row, "Close", BUTTONSTYLE_SECONDARY);
+    recompui_register_callback(btn_host, on_lobby_host, NULL);
+    recompui_register_callback(btn_join, on_lobby_join, NULL);
+    recompui_register_callback(btn_close, on_lobby_close_btn, NULL);
 
     recompui_close_context(s_lobby_context);
-    recompui_hide_context(s_lobby_context);
     s_lobby_built = 1;
 }
 
@@ -243,21 +282,29 @@ static void lobby_update(bc_incoming *inc) {
      * runs even though `inc->connected` is set (a host is "connected" the instant it hosts), which
      * is exactly why it is handled before the auto-close below. */
     if (s_showing_code) {
+        if (s_lobby_action == 3 || bakey_pressed(BUTTON_Z) || bakey_pressed(BUTTON_D_DOWN)) {
+            s_lobby_action = 0;
+            lobby_close();
+            return;
+        }
         if (!s_code_shown) {
             char code[JOIN_CODE_MAX];
-            if (bcnet_get_join_code(code, JOIN_CODE_MAX) != 0) {
+            u32 len = bcnet_get_join_code(code, JOIN_CODE_MAX);
+            if (len == 0) {
+                len = bcnet_get_steam_lobby(code, JOIN_CODE_MAX);
+            }
+            if (len != 0) {
                 /* No libc here, so the line is assembled with the mod's own string helper. */
                 char line[JOIN_CODE_MAX + 48];
                 u32 at = 0;
-                at = ui_str_put(line, at, "Join code (share it): ", sizeof(line));
-                at = ui_str_put(line, at, code, sizeof(line));
-                at = ui_str_put(line, at, "   -   Z to close", sizeof(line));
+                at = ui_str_put(line, at, "Lobby ready! Friends can Join, or copy ID below:", sizeof(line));
+                line[at] = '\0';
+                recompui_open_context(s_lobby_context);
                 recompui_set_text(s_lobby_status, line);
+                recompui_set_input_text(s_lobby_address, code);
+                recompui_close_context(s_lobby_context);
                 s_code_shown = 1;
             }
-        }
-        if (bakey_pressed(BUTTON_Z) || bakey_pressed(BUTTON_D_DOWN)) {
-            lobby_close();
         }
         return;
     }
@@ -285,22 +332,43 @@ static void lobby_update(bc_incoming *inc) {
 
     u32 port = (u32)recomp_get_config_double("port");
     u32 connection = recomp_get_config_u32("connection");
+    s32 action = s_lobby_action;
+    s_lobby_action = 0;
 
-    if (bakey_pressed(BUTTON_START)) {
+    if (action == 1 || bakey_pressed(BUTTON_START)) {
+        if (connection == CONNECTION_STEAM) {
+            recompui_open_context(s_lobby_context);
+            recompui_set_text(s_lobby_status, "creating Steam lobby...");
+            recompui_close_context(s_lobby_context);
+            if (bcnet_host_steam() != 0) {
+                s_showing_code = 1;
+                s_code_shown = 0;
+                return;
+            }
+            recompui_open_context(s_lobby_context);
+            recompui_set_text(s_lobby_status, "Steam host failed (is Steam running?)");
+            recompui_close_context(s_lobby_context);
+            return;
+        }
         if (connection == CONNECTION_TUNNEL) {
             /* Stay open to show the code cloudflared is about to report. */
+            recompui_open_context(s_lobby_context);
             recompui_set_text(s_lobby_status, "starting Cloudflare tunnel...");
+            recompui_close_context(s_lobby_context);
             bcnet_host_tunnel(port);
             s_showing_code = 1;
             s_code_shown = 0;
             return;
         }
-        recompui_set_text(s_lobby_status, "hosting...");
         bcnet_host(port);
-    } else if (bakey_pressed(BUTTON_B)) {
+    } else if (action == 2 || bakey_pressed(BUTTON_B)) {
         char *addr = recompui_get_input_text(s_lobby_address);
-        if (addr != NULL) {
-            recompui_set_text(s_lobby_status, "joining...");
+        if (connection == CONNECTION_STEAM) {
+            bcnet_join_steam(addr != NULL ? addr : "");
+            if (addr != NULL) {
+                recomp_free(addr);
+            }
+        } else if (addr != NULL) {
             if (connection == CONNECTION_TUNNEL) {
                 bcnet_join_tunnel(addr);
             } else {
@@ -308,7 +376,7 @@ static void lobby_update(bc_incoming *inc) {
             }
             recomp_free(addr);
         }
-    } else if (!bakey_pressed(BUTTON_Z)) {
+    } else if (action != 3 && !bakey_pressed(BUTTON_Z)) {
         return;
     }
 

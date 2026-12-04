@@ -47,8 +47,9 @@ typedef float bc_f32;
 /* Bumped on any incompatible change to the structs or message set below. Peers with mismatched
  * values are rejected at handshake rather than left to desync mysteriously later.
  *
- * 2: Phase 3 — added level_id to bc_player_state, plus the world-event channel below. */
-#define BCNET_PROTOCOL_VERSION 2u
+ * 2: Phase 3 — added level_id to bc_player_state, plus the world-event channel below.
+ * 3: Added model_id to bc_player_state for live character swapping. */
+#define BCNET_PROTOCOL_VERSION 3u
 
 #define BCNET_MAX_PLAYERS 8u
 #define BCNET_NAME_LEN 32u
@@ -119,6 +120,7 @@ typedef struct {
     bc_u32 transform;  /* player_getTransformation — selects the puppet's model */
     bc_u32 anim_id;    /* from the player's AnimCtrl */
     bc_f32 anim_frame; /* ditto; drives puppet animation playback */
+    bc_u32 model_id;   /* custom asset_e model ID (0 = use transform) */
 } bc_player_state;
 
 /* ---- world events (Phase 3) ---------------------------------------------------------------
